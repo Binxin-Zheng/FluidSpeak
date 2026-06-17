@@ -1,0 +1,30 @@
+INFO:     Started server process [17100]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+INFO:     127.0.0.1:55094 - "WebSocket /ws/session/44f30f66-3cfb-451c-975e-2f89ea428bb2" [accepted]
+INFO:     connection open
+INFO:     127.0.0.1:50844 - "WebSocket /ws/session/live-smoke" [accepted]
+INFO:     connection open
+INFO:     connection closed
+INFO:     127.0.0.1:54949 - "WebSocket /ws/session/8a0f948c-3a25-4e54-b50e-fc1afeb82877" [accepted]
+INFO:     connection open
+INFO:     connection closed
+INFO:     connection closed
+INFO:     127.0.0.1:64943 - "WebSocket /ws/session/90b9dc2e-7fad-408d-95e6-513c2061cf28" [accepted]
+INFO:     connection open
+INFO:     connection closed
+INFO:     127.0.0.1:50361 - "WebSocket /ws/session/3e63ff50-dc6e-4545-be2d-7aeb2a804165" [accepted]
+INFO:     connection open
+INFO:     127.0.0.1:60554 - "WebSocket /ws/session/00be8fc6-6ae6-4e09-baaa-6364ced5ab6d" [accepted]
+INFO:     connection open
+INFO:     connection closed
+INFO:     connection closed
+INFO:     127.0.0.1:55241 - "WebSocket /ws/session/ce4f9ca3-a350-44e3-9064-d95e8e7452c9" [accepted]
+INFO:     connection open
+INFO:     connection closed
+INFO:     127.0.0.1:61379 - "WebSocket /ws/session/eee1a999-7042-4099-a63d-d0423a0c265c" [accepted]
+INFO:     connection open
+INFO:     connection closed
+INFO:     127.0.0.1:63080 - "WebSocket /ws/session/eee1a999-7042-4099-a63d-d0423a0c265c" [accepted]
+INFO:     connection open

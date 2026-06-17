@@ -1,0 +1,35 @@
+Build a full-stack AI IELTS Speaking Practice MVP from this repository scaffold.
+
+Use:
+- Frontend: React + Vite + TypeScript.
+- Backend: FastAPI + WebSocket.
+- Audio input: browser MediaRecorder. User clicks Submit to end answer.
+- Avatar: lightweight 3D renderer placeholder with two states: idle and speaking. It can initially be CSS/canvas placeholder; keep interface replaceable with Three.js/VRM later.
+- LLM/STT/TTS: implement provider interfaces and mocks first. Add real Qwen3-Omni integration behind adapters only after the core flow works.
+
+Product flow:
+1. Landing page shows IELTS Part 1 / Travel practice and a Start Practice button.
+2. Practice page opens a WebSocket session.
+3. AI asks question 1. User input disabled while AI is speaking.
+4. After AI audio/text finishes, user recording is enabled.
+5. User can pause, think, continue, and click Submit when done.
+6. Backend processes the answer, appends transcript, computes simple metrics, and either asks a follow-up/next question or ends.
+7. Fixed questions:
+   - Do you like travelling?
+   - Which city or country do you want to travel to in the future?
+   - What is your favorite method of travel? Train, plane, or car?
+   - Who do you prefer to travel with?
+8. End after all questions or when the 5-minute time limit is reached. If time limit is exceeded, wait for current user answer to submit, then send a fixed ending.
+
+Important constraints:
+- Do not use OAC.
+- Do not send user webcam video to the backend or model.
+- Keep session flow deterministic with a state machine. Do not let the model decide core state transitions.
+- Keep provider adapters replaceable.
+- Prioritize a robust MVP over feature completeness.
+
+Deliverables:
+- Working frontend and backend local dev setup.
+- WebSocket protocol implemented according to docs/03_ws_protocol.md.
+- Mock services for LLM, STT, TTS so the whole app works without API keys.
+- Optional real provider integration activated through environment variables.
