@@ -1,8 +1,11 @@
+import { ReactNode } from "react";
+
 type Props = {
   state: "idle" | "speaking";
+  children?: ReactNode;
 };
 
-export default function AvatarPanel({ state }: Props) {
+export default function AvatarPanel({ state, children }: Props) {
   const isSpeaking = state === "speaking";
 
   return (
@@ -19,6 +22,11 @@ export default function AvatarPanel({ state }: Props) {
             <span />
             <span />
           </div>
+          <div className="avatar-glasses" aria-hidden="true">
+            <span />
+            <i />
+            <span />
+          </div>
           <div className="avatar-nose" />
           <div className="mouth" />
         </div>
@@ -26,8 +34,15 @@ export default function AvatarPanel({ state }: Props) {
       </div>
       <div className="avatar-status">
         <span className="status-dot" />
-        AI Examiner - {isSpeaking ? "Speaking" : "Live"}
+        AI Examiner · {isSpeaking ? "Speaking" : "Live"}
+        <span className="voice-bars" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+          <span />
+        </span>
       </div>
+      {children}
     </section>
   );
 }

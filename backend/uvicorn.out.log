@@ -1,5 +1,0 @@
-INFO:     127.0.0.1:64254 - "GET / HTTP/1.1" 404 Not Found
-INFO:     127.0.0.1:64254 - "GET /favicon.ico HTTP/1.1" 404 Not Found
-INFO:     127.0.0.1:59906 - "GET /health HTTP/1.1" 200 OK
-INFO:     127.0.0.1:59981 - "GET /health HTTP/1.1" 200 OK
-INFO:     127.0.0.1:50285 - "GET /health HTTP/1.1" 200 OK

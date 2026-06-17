@@ -1,57 +1,69 @@
+import { Check, LogOut, MessageSquareText, Pause, Video, VideoOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { downsampleTo16Khz, floatToPcm16Base64, PCM_MIME_TYPE } from "../audio/pcm";
 import { ClientEvent } from "../types/ws";
-
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = reject;
-    reader.onloadend = () => {
-      const result = String(reader.result);
-      resolve(result.split(",")[1] ?? "");
-    };
-    reader.readAsDataURL(blob);
-  });
-}
-
-function getPreferredMimeType() {
-  if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
-    return "audio/webm;codecs=opus";
-  }
-  if (MediaRecorder.isTypeSupported("audio/webm")) {
-    return "audio/webm";
-  }
-  return "";
-}
 
 type Props = {
   disabled: boolean;
   onRecordingStarted: () => void;
   onChunk: (event: Extract<ClientEvent, { type: "USER_AUDIO_CHUNK" }>) => void;
   onSubmit: () => void;
+  onExit: () => void;
+  onToggleCamera: () => void;
+  onToggleTranscript: () => void;
+  cameraEnabled: boolean;
+  transcriptOpen: boolean;
 };
 
-export default function MicRecorder({ disabled, onRecordingStarted, onChunk, onSubmit }: Props) {
-  const recorderRef = useRef<MediaRecorder | null>(null);
+type RecorderGraph = {
+  context: AudioContext;
+  source: MediaStreamAudioSourceNode;
+  processor: ScriptProcessorNode;
+  silence: GainNode;
+};
+
+export default function MicRecorder({
+  disabled,
+  onRecordingStarted,
+  onChunk,
+  onSubmit,
+  onExit,
+  onToggleCamera,
+  onToggleTranscript,
+  cameraEnabled,
+  transcriptOpen,
+}: Props) {
   const streamRef = useRef<MediaStream | null>(null);
+  const graphRef = useRef<RecorderGraph | null>(null);
+  const recordingRef = useRef(false);
+  const pausedRef = useRef(false);
+  const autoStartAttemptedRef = useRef(false);
   const chunkIdRef = useRef(0);
-  const pendingChunksRef = useRef<Promise<void>[]>([]);
   const [recording, setRecording] = useState(false);
   const [paused, setPaused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
   function cleanupStream() {
+    const graph = graphRef.current;
+    if (graph) {
+      graph.processor.onaudioprocess = null;
+      graph.source.disconnect();
+      graph.processor.disconnect();
+      graph.silence.disconnect();
+      void graph.context.close();
+      graphRef.current = null;
+    }
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
-    recorderRef.current = null;
   }
 
-  async function flushPendingChunks() {
-    const pending = pendingChunksRef.current;
-    pendingChunksRef.current = [];
-    if (pending.length > 0) {
-      await Promise.allSettled(pending);
-    }
+  function stopRecordingState() {
+    recordingRef.current = false;
+    pausedRef.current = false;
+    setRecording(false);
+    setPaused(false);
+    setSubmitting(false);
   }
 
   async function startRecording() {
@@ -60,110 +72,127 @@ export default function MicRecorder({ disabled, onRecordingStarted, onChunk, onS
     try {
       setErrorMessage("");
       chunkIdRef.current = 0;
-      pendingChunksRef.current = [];
 
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = getPreferredMimeType();
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      const context = new AudioContext();
+      const source = context.createMediaStreamSource(stream);
+      const processor = context.createScriptProcessor(4096, 1, 1);
+      const silence = context.createGain();
+
+      silence.gain.value = 0;
+      source.connect(processor);
+      processor.connect(silence);
+      silence.connect(context.destination);
+
+      processor.onaudioprocess = (event) => {
+        if (!recordingRef.current || pausedRef.current || submitting) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const pcm16 = downsampleTo16Khz(input, context.sampleRate);
+        if (pcm16.length === 0) return;
+        onChunk({
+          type: "USER_AUDIO_CHUNK",
+          chunkId: chunkIdRef.current++,
+          mimeType: PCM_MIME_TYPE,
+          dataBase64: floatToPcm16Base64(pcm16),
+        });
+      };
 
       streamRef.current = stream;
-      recorderRef.current = recorder;
-
-      recorder.ondataavailable = (event) => {
-        if (!event.data.size) return;
-        const chunkPromise = blobToBase64(event.data).then((dataBase64) => {
-          onChunk({
-            type: "USER_AUDIO_CHUNK",
-            chunkId: chunkIdRef.current++,
-            mimeType: recorder.mimeType || mimeType || "audio/webm",
-            dataBase64,
-          });
-        });
-        pendingChunksRef.current.push(chunkPromise);
-      };
-
-      recorder.onstop = async () => {
-        await flushPendingChunks();
-        cleanupStream();
-        setRecording(false);
-        setPaused(false);
-        setSubmitting(false);
-        onSubmit();
-      };
-
+      graphRef.current = { context, source, processor, silence };
+      recordingRef.current = true;
+      pausedRef.current = false;
       onRecordingStarted();
-      recorder.start(1000);
+      await context.resume();
       setRecording(true);
     } catch (error) {
       cleanupStream();
-      setRecording(false);
-      setPaused(false);
-      setSubmitting(false);
+      stopRecordingState();
       setErrorMessage(error instanceof Error ? error.message : "Microphone permission was not granted.");
     }
   }
 
   function togglePause() {
-    const recorder = recorderRef.current;
-    if (!recorder || !recording || submitting) return;
-
-    if (recorder.state === "recording") {
-      recorder.pause();
-      setPaused(true);
-      return;
-    }
-
-    if (recorder.state === "paused") {
-      recorder.resume();
-      setPaused(false);
-    }
+    if (!recording || submitting) return;
+    pausedRef.current = !pausedRef.current;
+    setPaused(pausedRef.current);
   }
 
   function submitAnswer() {
-    const recorder = recorderRef.current;
-    if (!recorder || recorder.state === "inactive" || submitting) return;
-
+    if (!recording || submitting) return;
     setSubmitting(true);
-    if (recorder.state === "paused") {
-      recorder.resume();
-    }
-    recorder.requestData();
-    recorder.stop();
+    cleanupStream();
+    stopRecordingState();
+    onSubmit();
   }
 
   useEffect(() => {
+    if (disabled) {
+      autoStartAttemptedRef.current = false;
+      return;
+    }
+    if (autoStartAttemptedRef.current || recordingRef.current || submitting) return;
+
+    autoStartAttemptedRef.current = true;
+    void startRecording();
+  }, [disabled, submitting]);
+
+  useEffect(() => {
     return () => {
-      const recorder = recorderRef.current;
-      if (recorder) {
-        recorder.ondataavailable = null;
-        recorder.onstop = null;
-        if (recorder.state !== "inactive") {
-          recorder.stop();
-        }
-      }
       cleanupStream();
+      stopRecordingState();
     };
   }, []);
 
   return (
-    <section className="panel recorder">
+    <section className={`panel recorder ${cameraEnabled ? "camera-on" : "camera-off"}`}>
       <div className="panel-heading">
         <h2>Your Answer</h2>
-        <span>{recording ? "Recording" : "Ready"}</span>
+        <span>{recording ? "Recording" : disabled ? "Locked" : "Ready"}</span>
       </div>
       <p className="hint">
         {disabled
           ? "Microphone locked. Wait for the examiner to finish."
-          : "Record your answer, pause if you need to think, then submit."}
+          : "Listening now. Pause if you need to think, then submit."}
       </p>
       {errorMessage && <p className="error-text">{errorMessage}</p>}
       <div className="controls">
-        <button disabled={disabled || recording || submitting} onClick={startRecording}>Start</button>
-        <button disabled={disabled || !recording || submitting} onClick={togglePause}>
+        <button className="control-primary" disabled={disabled || !recording || submitting} onClick={togglePause}>
+          <Pause size={18} />
           {paused ? "Resume" : "Pause"}
         </button>
-        <button disabled={disabled || !recording || submitting} onClick={submitAnswer}>
+        <button className="control-submit" disabled={disabled || !recording || submitting} onClick={submitAnswer}>
+          <Check size={19} />
           {submitting ? "Submitting" : "Submit"}
+        </button>
+        <button
+          aria-label={cameraEnabled ? "Turn camera off" : "Turn camera on"}
+          aria-pressed={cameraEnabled}
+          className="control-camera"
+          onClick={onToggleCamera}
+          type="button"
+        >
+          {cameraEnabled ? <Video size={20} /> : <VideoOff size={20} />}
+        </button>
+        <button
+          aria-controls="practice-transcript"
+          aria-pressed={transcriptOpen}
+          className="control-secondary"
+          onClick={onToggleTranscript}
+          type="button"
+        >
+          <MessageSquareText size={18} />
+          Transcript
+        </button>
+        <button className="control-exit" onClick={onExit} type="button">
+          <LogOut size={18} />
+          Exit
         </button>
       </div>
     </section>

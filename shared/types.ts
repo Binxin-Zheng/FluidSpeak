@@ -12,11 +12,17 @@ export type ServerEvent =
       type: "AI_UTTERANCE";
       utteranceId: string;
       text: string;
-      audioUrl: string | null;
-      audioBase64?: string | null;
       audioMimeType?: string | null;
       durationMsEstimate: number;
     }
+  | {
+      type: "AI_AUDIO_CHUNK";
+      utteranceId: string;
+      audioBase64: string;
+      audioMimeType: string;
+      sampleRate: number;
+    }
+  | { type: "AI_UTTERANCE_DONE"; utteranceId: string }
   | { type: "TRANSCRIPT_UPDATE"; item: { id: string; role: string; text: string; timestamp: string } }
   | { type: "METRICS_UPDATE"; payload: Record<string, unknown> }
   | { type: "SESSION_END"; summary: Record<string, unknown> }

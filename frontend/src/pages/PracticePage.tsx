@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AvatarPanel from "../components/AvatarPanel";
-import QuestionPanel from "../components/QuestionPanel";
 import TranscriptPanel, { TranscriptItem } from "../components/TranscriptPanel";
 import MetricsPanel from "../components/MetricsPanel";
 import MicRecorder from "../components/MicRecorder";
 import SessionTimer from "../components/SessionTimer";
+import UserVideoPreview from "../components/UserVideoPreview";
+import { PcmAudioPlayer } from "../audio/PcmAudioPlayer";
 import { useSessionSocket } from "../state/useSessionSocket";
 import { ClientEvent, ServerEvent } from "../types/ws";
 import { DEFAULT_TOPIC_ID, SESSION_TIME_LIMIT_SEC } from "../../../shared/constants";
@@ -13,32 +14,12 @@ type Props = {
   onExit: () => void;
 };
 
-type PlaybackSession = {
-  audio: HTMLAudioElement | null;
-  done: boolean;
-  timerId: number | null;
-  utterance: SpeechSynthesisUtterance | null;
-};
-
-function getAudioSource(event: Extract<ServerEvent, { type: "AI_UTTERANCE" }>) {
-  if (event.audioUrl) return event.audioUrl;
-  if (!event.audioBase64) return null;
-  const mimeType = event.audioMimeType ?? "audio/mpeg";
-  return `data:${mimeType};base64,${event.audioBase64}`;
-}
-
-function formatConnectionLabel(status: string) {
-  if (status === "connected") return "Network stable";
-  if (status === "connecting") return "Connecting";
-  if (status === "error") return "Connection issue";
-  return "Offline";
-}
-
 export default function PracticePage({ onExit }: Props) {
   const sessionId = useMemo(() => crypto.randomUUID(), []);
   const sendRef = useRef<(event: ClientEvent) => void>(() => undefined);
   const startedRef = useRef(false);
-  const playbackRef = useRef<PlaybackSession | null>(null);
+  const playbackRef = useRef<PcmAudioPlayer | null>(null);
+  const currentUtteranceIdRef = useRef<string | null>(null);
   const [sessionState, setSessionState] = useState("INIT");
   const [statusMessage, setStatusMessage] = useState("Connecting to the examiner.");
   const [micEnabled, setMicEnabled] = useState(false);
@@ -48,95 +29,23 @@ export default function PracticePage({ onExit }: Props) {
   const [summary, setSummary] = useState<Record<string, unknown> | null>(null);
   const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
   const [remainingSec, setRemainingSec] = useState(SESSION_TIME_LIMIT_SEC);
+  const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [transcriptOpen, setTranscriptOpen] = useState(true);
 
-  const { connect, disconnect, send, connected, connectionStatus } = useSessionSocket(sessionId, handleServerEvent);
+  const { connect, disconnect, send, connected } = useSessionSocket(sessionId, handleServerEvent);
 
   sendRef.current = send;
 
-  function stopPlayback() {
-    const session = playbackRef.current;
-    if (!session) return;
-    session.done = true;
-    if (session.timerId !== null) {
-      window.clearTimeout(session.timerId);
+  function getPlayback() {
+    if (!playbackRef.current) {
+      playbackRef.current = new PcmAudioPlayer();
     }
-    if (session.audio) {
-      session.audio.onended = null;
-      session.audio.onerror = null;
-      session.audio.pause();
-      session.audio.src = "";
-    }
-    if (session.utterance && "speechSynthesis" in window) {
-      session.utterance.onend = null;
-      session.utterance.onerror = null;
-      window.speechSynthesis.cancel();
-    }
-    playbackRef.current = null;
+    return playbackRef.current;
   }
 
-  function playAiUtterance(event: Extract<ServerEvent, { type: "AI_UTTERANCE" }>) {
-    stopPlayback();
-
-    const durationMs = Math.max(900, event.durationMsEstimate ?? 1800);
-    const playback: PlaybackSession = {
-      audio: null,
-      done: false,
-      timerId: null,
-      utterance: null,
-    };
-    playbackRef.current = playback;
-    const startedAt = Date.now();
-
-    const completePlayback = () => {
-      if (playback.done) return;
-      playback.done = true;
-      if (playback.timerId !== null) {
-        window.clearTimeout(playback.timerId);
-      }
-      playbackRef.current = null;
-      sendRef.current({ type: "CLIENT_AUDIO_PLAYBACK_ENDED", utteranceId: event.utteranceId });
-    };
-
-    const finish = () => {
-      if (playback.done) return;
-      const remainingMs = durationMs - (Date.now() - startedAt);
-      if (remainingMs > 0) {
-        if (playback.timerId !== null) {
-          window.clearTimeout(playback.timerId);
-        }
-        playback.timerId = window.setTimeout(finish, remainingMs);
-        return;
-      }
-      completePlayback();
-    };
-
-    playback.timerId = window.setTimeout(completePlayback, durationMs + 1500);
-
-    const audioSource = getAudioSource(event);
-    if (audioSource) {
-      const audio = new Audio(audioSource);
-      playback.audio = audio;
-      audio.onended = finish;
-      audio.onerror = finish;
-      void audio.play().catch(() => {
-        window.setTimeout(finish, durationMs);
-      });
-      return;
-    }
-
-    if ("speechSynthesis" in window && "SpeechSynthesisUtterance" in window) {
-      const utterance = new SpeechSynthesisUtterance(event.text);
-      utterance.rate = 0.94;
-      utterance.pitch = 1;
-      utterance.onend = finish;
-      utterance.onerror = finish;
-      playback.utterance = utterance;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utterance);
-      return;
-    }
-
-    globalThis.setTimeout(finish, durationMs);
+  function stopPlayback() {
+    playbackRef.current?.stop();
+    currentUtteranceIdRef.current = null;
   }
 
   function handleServerEvent(event: ServerEvent) {
@@ -148,7 +57,18 @@ export default function PracticePage({ onExit }: Props) {
         break;
       case "AI_UTTERANCE":
         setCurrentQuestion(event.text);
-        playAiUtterance(event);
+        currentUtteranceIdRef.current = event.utteranceId;
+        getPlayback().reset();
+        break;
+      case "AI_AUDIO_CHUNK":
+        if (event.utteranceId !== currentUtteranceIdRef.current) return;
+        getPlayback().enqueue(event.audioBase64, event.sampleRate);
+        break;
+      case "AI_UTTERANCE_DONE":
+        if (event.utteranceId !== currentUtteranceIdRef.current) return;
+        getPlayback().markStreamDone(() => {
+          sendRef.current({ type: "CLIENT_AUDIO_PLAYBACK_ENDED", utteranceId: event.utteranceId });
+        });
         break;
       case "TRANSCRIPT_UPDATE":
         setTranscript((prev) => [...prev, event.item]);
@@ -206,44 +126,50 @@ export default function PracticePage({ onExit }: Props) {
 
   const avatarState = sessionState === "AI_SPEAKING" ? "speaking" : "idle";
   const canUseMic = micEnabled && !summary;
-  const answeredCount = transcript.filter((item) => item.role === "user").length;
 
   return (
     <main className="practice">
       <header className="practice-header">
-        <div>
-          <div className="brand">IELTS Practice</div>
-          <span>Part 1: Travel</span>
+        <div className="brand-lockup practice-brand-lockup">
+          <div className="logo-mark" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+            <span />
+          </div>
+          <div className="brand">OneSpeak</div>
         </div>
+        <div className="practice-divider" aria-hidden="true" />
+        <h1>IELTS Part 1</h1>
         <SessionTimer active={Boolean(startedAtMs && !summary)} remainingSec={remainingSec} />
-        <div className={`network-status ${connectionStatus}`}>
-          <span className="status-dot" />
-          {formatConnectionLabel(connectionStatus)}
-        </div>
-        <button className="ghost-button" onClick={handleExit}>Exit</button>
       </header>
 
-      <section className="practice-grid">
-        <div className="main-column">
-          <AvatarPanel state={avatarState} />
-          <TranscriptPanel items={transcript} />
-        </div>
+      <section className={`practice-shell ${transcriptOpen ? "" : "transcript-hidden"}`}>
+        <section className="practice-top-grid">
+          <AvatarPanel state={avatarState}>
+            {cameraEnabled && (
+              <UserVideoPreview onCameraUnavailable={() => setCameraEnabled(false)} />
+            )}
+            <MicRecorder
+              disabled={!canUseMic}
+              cameraEnabled={cameraEnabled}
+              onExit={handleExit}
+              onRecordingStarted={() => send({ type: "USER_RECORDING_STARTED" })}
+              onChunk={(chunk) => send(chunk)}
+              onSubmit={() => send({ type: "USER_SPEECH_END" })}
+              onToggleCamera={() => setCameraEnabled((value) => !value)}
+              onToggleTranscript={() => setTranscriptOpen((value) => !value)}
+              transcriptOpen={transcriptOpen}
+            />
+          </AvatarPanel>
 
-        <aside className="side-column">
-          <QuestionPanel
-            answeredCount={answeredCount}
-            statusMessage={statusMessage}
-            text={currentQuestion}
-            state={sessionState}
-          />
-          <MetricsPanel metrics={metrics} summary={summary} />
-          <MicRecorder
-            disabled={!canUseMic}
-            onRecordingStarted={() => send({ type: "USER_RECORDING_STARTED" })}
-            onChunk={(chunk) => send(chunk)}
-            onSubmit={() => send({ type: "USER_SPEECH_END" })}
-          />
-        </aside>
+          <aside className="evaluation-column">
+            <MetricsPanel metrics={metrics} summary={summary} />
+            <p className="practice-status">{statusMessage}</p>
+          </aside>
+        </section>
+
+        {transcriptOpen && <TranscriptPanel items={transcript} />}
       </section>
     </main>
   );

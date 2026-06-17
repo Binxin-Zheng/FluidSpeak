@@ -1,52 +1,73 @@
-# AI Speaking Practice MVP — Codex Handoff Pack
+# OneSpeak AI Speaking Practice MVP
 
-This handoff pack describes and scaffolds a minimal IELTS Part 1 AI speaking practice demo.
+OneSpeak is a minimal IELTS Part 1 speaking practice demo with a backend-owned DashScope Realtime integration.
 
-The goal is **not** to use OAC. Build a simpler MVP from scratch:
+The MVP flow is intentionally deterministic:
 
 - Landing page for selecting the fixed IELTS Part 1 practice.
-- Practice page similar to the provided UI references.
 - AI examiner asks one question at a time.
 - User answers by recording audio and clicking Submit.
 - AI does not listen while it is speaking.
-- User webcam video is displayed locally only and is not sent to the LLM.
-- Avatar video generation is skipped. Use a 3D avatar with idle/speaking animation states only.
-- End after 5 minutes; after the user finishes the current answer, send a fixed ending.
+- Backend chooses the fixed IELTS questions and controls turn boundaries.
+- End after four questions or the 5-minute session limit, then play the fixed ending.
 
-## Recommended implementation approach
+## Realtime model path
 
-1. Build UI with mocked backend events.
-2. Build FastAPI WebSocket session manager and fixed IELTS question flow.
-3. Add browser audio recording and audio submit.
-4. Add model adapters behind interfaces. Start with mocks, then add Qwen3-Omni / STT / TTS integration.
-5. Add transcript, timers, and basic fluency metrics.
+- Backend connects to `qwen3.5-omni-flash-realtime` at DashScope Realtime WebSocket.
+- Browser microphone audio is captured as 16 kHz mono signed 16-bit PCM and proxied through the app WebSocket.
+- Qwen audio output is streamed back as 24 kHz mono signed 16-bit PCM chunks.
+- Qwen built-in input transcription uses `qwen3-asr-flash-realtime`; there is no separate STT/TTS provider in the active path.
+- Missing or invalid `DASHSCOPE_API_KEY` is surfaced to the frontend as an `ERROR` event.
 
 ## Included directories
 
 - `docs/` — architecture and engineering plan.
-- `backend/` — FastAPI skeleton.
-- `frontend/` — React/Vite skeleton.
+- `backend/` — FastAPI WebSocket proxy and Qwen realtime session manager.
+- `frontend/` — React/Vite app, PCM recorder, and PCM playback queue.
 - `shared/` — shared TypeScript event contracts.
 - `reference/` — UI images and previous architecture document, if available.
 
-## Quick local startup target
+## Local startup
+
+Create `backend/.env` with:
+
+```bash
+DASHSCOPE_API_KEY=your_dashscope_key
+QWEN_OMNI_MODEL=qwen3.5-omni-flash-realtime
+QWEN_OMNI_VOICE=Tina
+```
 
 Backend:
 
 ```bash
 cd backend
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+uv sync
+uv run python -m uvicorn app.main:app --port 8000
 ```
 
 Frontend:
 
 ```bash
 cd frontend
-npm install
-npm run dev
+corepack enable
+pnpm install
+pnpm dev
 ```
 
-The first working milestone can use mock AI and mock TTS. Do not block UI/state-machine implementation on provider integration.
+## Verification
+
+Backend:
+
+```bash
+cd backend
+uv run python -m unittest discover -s tests
+uv run python -m compileall app
+```
+
+Frontend:
+
+```bash
+cd frontend
+pnpm test:audio
+pnpm build
+```

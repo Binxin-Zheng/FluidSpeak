@@ -5,42 +5,55 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import WebSocket
+from pydantic import ValidationError
 
 from app.agents.dialogue_agent import DialogueAgent
 from app.core.state_machine import InvalidTransition
 from app.core.state_machine import StateMachine
 from app.models.session import SessionContext, SessionState, TopicConfig, TranscriptItem
 from app.services.metrics_service import MetricsService
-from app.services.stt_service import create_stt_provider
-from app.services.tts_service import create_tts_provider
-from app.utils.audio_utils import decode_base64_audio
+from app.services.qwen_realtime_client import QwenRealtimeError
+from app.services.qwen_realtime_client import create_qwen_realtime_client
 
 
 TOPICS_DIR = Path(__file__).resolve().parents[1] / "topics"
 
 
+class TopicLoadError(Exception):
+    pass
+
+
 class SessionManager:
-    def __init__(self, session_id: str, websocket: WebSocket):
+    def __init__(self, session_id: str, websocket: WebSocket, qwen_client_factory=None):
         self.ws = websocket
         self.ctx = SessionContext(session_id=session_id)
         self.sm = StateMachine(SessionState.INIT)
         self.topic: TopicConfig | None = None
         self.dialogue: DialogueAgent | None = None
-        self.audio_chunks: list[bytes] = []
         self.audio_mime_type: str | None = None
+        self.audio_chunk_count = 0
         self.recording_started_at: datetime | None = None
         self.current_utterance_id: str | None = None
-        self.stt = create_stt_provider()
-        self.tts = create_tts_provider()
+        self.qwen_client_factory = qwen_client_factory or create_qwen_realtime_client
+        self.qwen = None
         self.metrics = MetricsService()
 
     async def run(self) -> None:
-        await self.send_state("Connected. Click Start Practice.")
-        while self.ctx.state != SessionState.SESSION_END:
-            msg = await self.ws.receive_json()
-            await self.handle_client_event(msg)
+        try:
+            await self.send_state("Connected. Click Start Practice.")
+            while self.ctx.state != SessionState.SESSION_END:
+                msg = await self.ws.receive_json()
+                await self.handle_client_event(msg)
+        finally:
+            await self.close(reason="session_finished")
 
     async def close(self, reason: str) -> None:
+        if self.qwen is not None:
+            try:
+                await self.qwen.close()
+            except Exception:
+                pass
+            self.qwen = None
         self.ctx.state = SessionState.SESSION_END
 
     async def handle_client_event(self, msg: dict) -> None:
@@ -65,16 +78,35 @@ class SessionManager:
             await self.send_error("Session has already started.")
             return
 
-        self.topic = self.load_topic(topic_id)
+        try:
+            self.topic = self.load_topic(topic_id)
+        except TopicLoadError as exc:
+            await self.send_error(str(exc))
+            await self.send_state("Practice topic could not be loaded.")
+            return
         self.dialogue = DialogueAgent(self.topic)
         self.ctx.topic_id = topic_id
         self.ctx.started_at = datetime.now(timezone.utc)
+        try:
+            self.qwen = self.qwen_client_factory()
+            await self.qwen.connect()
+        except QwenRealtimeError as exc:
+            self.qwen = None
+            await self.send_error(f"DashScope realtime setup failed: {exc}")
+            await self.send_state("DashScope realtime setup failed. Check backend/.env and model access.")
+            return
         await self.ask_next_or_end()
 
     def load_topic(self, topic_id: str) -> TopicConfig:
         path = TOPICS_DIR / f"{topic_id}.json"
-        with path.open("r", encoding="utf-8") as f:
-            topic = TopicConfig.model_validate(json.load(f))
+        if not path.exists():
+            raise TopicLoadError(f"Practice topic '{topic_id}' was not found.")
+
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                topic = TopicConfig.model_validate(json.load(f))
+        except (OSError, json.JSONDecodeError, ValidationError) as exc:
+            raise TopicLoadError(f"Practice topic '{topic_id}' could not be loaded.") from exc
 
         env_limit = os.getenv("SESSION_TIME_LIMIT_SEC")
         if env_limit and env_limit.isdigit():
@@ -97,13 +129,11 @@ class SessionManager:
         await self.send_ai_utterance(question_text)
 
     async def send_ai_utterance(self, text: str) -> None:
-        tts_result = await self.tts.synthesize(text)
-        item = TranscriptItem(id=f"turn-{uuid4().hex[:8]}", role="assistant", text=text)
-        self.ctx.transcript.append(item)
-        await self.ws.send_json({
-            "type": "TRANSCRIPT_UPDATE",
-            "item": item.model_dump(mode="json"),
-        })
+        if self.qwen is None:
+            await self.send_error("DashScope realtime session is not connected.")
+            await self.end_session(reason="qwen_not_connected")
+            return
+
         await self.set_state(SessionState.AI_SPEAKING, "Examiner is speaking. Microphone is disabled.")
         utterance_id = f"ai-{uuid4().hex[:8]}"
         self.current_utterance_id = utterance_id
@@ -111,10 +141,35 @@ class SessionManager:
             "type": "AI_UTTERANCE",
             "utteranceId": utterance_id,
             "text": text,
-            "audioUrl": tts_result.audio_url,
-            "audioBase64": tts_result.audio_base64,
-            "audioMimeType": tts_result.audio_mime_type,
-            "durationMsEstimate": tts_result.duration_ms_estimate,
+            "audioMimeType": "audio/pcm;rate=24000;channels=1;encoding=signed-integer;bits=16",
+            "durationMsEstimate": max(1200, int(max(1, len(text.split())) / 2.4 * 1000)),
+        })
+
+        async def forward_audio_chunk(audio_base64: str) -> None:
+            await self.ws.send_json({
+                "type": "AI_AUDIO_CHUNK",
+                "utteranceId": utterance_id,
+                "audioBase64": audio_base64,
+                "audioMimeType": "audio/pcm;rate=24000;channels=1;encoding=signed-integer;bits=16",
+                "sampleRate": 24000,
+            })
+
+        try:
+            spoken_text = await self.qwen.speak_text(text, forward_audio_chunk)
+        except QwenRealtimeError as exc:
+            await self.send_error(f"DashScope realtime response failed: {exc}")
+            await self.end_session(reason="qwen_response_failed")
+            return
+
+        item = TranscriptItem(id=f"turn-{uuid4().hex[:8]}", role="assistant", text=spoken_text)
+        self.ctx.transcript.append(item)
+        await self.ws.send_json({
+            "type": "TRANSCRIPT_UPDATE",
+            "item": item.model_dump(mode="json"),
+        })
+        await self.ws.send_json({
+            "type": "AI_UTTERANCE_DONE",
+            "utteranceId": utterance_id,
         })
 
     async def on_ai_playback_ended(self, utterance_id: str | None = None) -> None:
@@ -132,9 +187,11 @@ class SessionManager:
         if self.ctx.state != SessionState.WAIT_USER:
             await self.send_error("Recording is not allowed in current state.")
             return
-        self.audio_chunks.clear()
         self.audio_mime_type = None
+        self.audio_chunk_count = 0
         self.recording_started_at = datetime.now(timezone.utc)
+        if self.qwen is not None:
+            await self.qwen.start_user_audio()
         await self.set_state(SessionState.USER_RECORDING, "Recording your answer.")
 
     async def on_user_audio_chunk(self, msg: dict) -> None:
@@ -143,31 +200,50 @@ class SessionManager:
             return
         self.audio_mime_type = msg.get("mimeType") or self.audio_mime_type
         data = msg.get("dataBase64")
-        if data:
-            self.audio_chunks.append(decode_base64_audio(data))
+        if data and self.qwen is not None:
+            try:
+                await self.qwen.append_audio_chunk(data)
+                self.audio_chunk_count += 1
+            except QwenRealtimeError as exc:
+                await self.send_error(f"DashScope audio upload failed: {exc}")
+                await self.end_session(reason="qwen_audio_upload_failed")
 
     async def on_user_speech_end(self) -> None:
         if self.ctx.state not in {SessionState.WAIT_USER, SessionState.USER_RECORDING}:
             await self.send_error("Cannot submit speech in current state.")
             return
 
+        if self.audio_chunk_count == 0:
+            await self.send_error("No audio was recorded. Please try again.")
+            self.audio_mime_type = None
+            self.recording_started_at = None
+            await self.set_state(SessionState.WAIT_USER, "No audio was recorded. You can try again.")
+            return
+
         await self.set_state(SessionState.PROCESSING_USER_AUDIO, "Processing your answer.")
-        audio_bytes = b"".join(self.audio_chunks)
-        stt_result = await self.stt.transcribe(audio_bytes, self.audio_mime_type)
-        item = TranscriptItem(id=f"turn-{uuid4().hex[:8]}", role="user", text=stt_result.text)
+        try:
+            if self.qwen is None:
+                raise QwenRealtimeError("DashScope realtime session is not connected.")
+            transcript_text = await self.qwen.commit_user_audio_and_get_transcript()
+        except QwenRealtimeError as exc:
+            await self.send_error(f"DashScope input transcription failed: {exc}")
+            await self.end_session(reason="qwen_transcription_failed")
+            return
+
+        item = TranscriptItem(id=f"turn-{uuid4().hex[:8]}", role="user", text=transcript_text)
         self.ctx.transcript.append(item)
         await self.ws.send_json({
             "type": "TRANSCRIPT_UPDATE",
             "item": item.model_dump(mode="json"),
         })
-        duration_sec = stt_result.duration_sec
-        if duration_sec is None and self.recording_started_at:
+        duration_sec = None
+        if self.recording_started_at:
             duration_sec = (datetime.now(timezone.utc) - self.recording_started_at).total_seconds()
-        metrics = self.metrics.analyze_answer(stt_result.text, duration_sec)
+        metrics = self.metrics.analyze_answer(transcript_text, duration_sec)
         self.ctx.metrics = metrics
         await self.ws.send_json({"type": "METRICS_UPDATE", "payload": metrics})
-        self.audio_chunks.clear()
         self.audio_mime_type = None
+        self.audio_chunk_count = 0
         self.recording_started_at = None
         await self.ask_next_or_end()
 

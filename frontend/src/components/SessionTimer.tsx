@@ -17,7 +17,17 @@ export default function SessionTimer({ remainingSec, active }: Props) {
 
   return (
     <div className={`session-timer ${isLow ? "low" : ""}`} aria-label="Session timer">
-      <div>
+      <svg
+        aria-hidden="true"
+        className="timer-icon"
+        fill="none"
+        viewBox="0 0 36 36"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <circle cx="18" cy="18" r="13" />
+        <path d="M18 10.5V18l5.5 3.5" />
+      </svg>
+      <div className="timer-content">
         <span className="timer-label">{active ? "Time left" : "Session"}</span>
         <strong>{formatTime(remainingSec)}</strong>
       </div>
