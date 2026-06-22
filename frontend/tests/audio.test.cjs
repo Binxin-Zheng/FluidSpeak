@@ -77,6 +77,15 @@ test("PCM16 base64 conversion clamps and round-trips samples", () => {
   closeTo(decoded[6], 1);
 });
 
+test("concatFloat32Arrays combines queued recorder chunks", () => {
+  const combined = pcm.concatFloat32Arrays(
+    [Float32Array.of(0.1, 0.2), Float32Array.of(0.3), Float32Array.of(0.4, 0.5)],
+    5,
+  );
+
+  assert.deepEqual(Array.from(combined, (value) => Number(value.toFixed(1))), [0.1, 0.2, 0.3, 0.4, 0.5]);
+});
+
 test("PcmAudioPlayer waits for queued audio to end before notifying playback done", async () => {
   class FakeAudioBuffer {
     constructor(length, sampleRate) {

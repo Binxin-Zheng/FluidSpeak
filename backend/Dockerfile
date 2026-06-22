@@ -7,4 +7,5 @@ ENV UV_COMPILE_BYTECODE=1 \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-cache --no-dev
 COPY app ./app
+COPY assets ./assets
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

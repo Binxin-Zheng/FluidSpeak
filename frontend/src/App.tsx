@@ -1,13 +1,31 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import LandingPage from "./pages/LandingPage";
 import PracticePage from "./pages/PracticePage";
 
-export default function App() {
-  const [route, setRoute] = useState<"landing" | "practice">("landing");
+function getRouteFromPath() {
+  return window.location.pathname === "/practice" ? "practice" : "landing";
+}
 
-  if (route === "practice") {
-    return <PracticePage onExit={() => setRoute("landing")} />;
+export default function App() {
+  const [route, setRoute] = useState<"landing" | "practice">(getRouteFromPath);
+
+  useEffect(() => {
+    const handlePopState = () => setRoute(getRouteFromPath());
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  function navigate(routeName: "landing" | "practice") {
+    const path = routeName === "practice" ? "/practice" : "/";
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, "", path);
+    }
+    setRoute(routeName);
   }
 
-  return <LandingPage onStart={() => setRoute("practice")} />;
+  if (route === "practice") {
+    return <PracticePage onExit={() => navigate("landing")} />;
+  }
+
+  return <LandingPage onStart={() => navigate("practice")} />;
 }

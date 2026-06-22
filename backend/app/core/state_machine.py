@@ -7,7 +7,7 @@ ALLOWED_TRANSITIONS: dict[SessionState, set[SessionState]] = {
     SessionState.AI_SPEAKING: {SessionState.WAIT_USER, SessionState.SESSION_END},
     SessionState.WAIT_USER: {SessionState.USER_RECORDING, SessionState.PROCESSING_USER_AUDIO, SessionState.SESSION_END},
     SessionState.USER_RECORDING: {SessionState.WAIT_USER, SessionState.PROCESSING_USER_AUDIO, SessionState.SESSION_END},
-    SessionState.PROCESSING_USER_AUDIO: {SessionState.AI_PREPARING, SessionState.SESSION_END},
+    SessionState.PROCESSING_USER_AUDIO: {SessionState.WAIT_USER, SessionState.AI_PREPARING, SessionState.SESSION_END},
     SessionState.SESSION_END: set(),
 }
 

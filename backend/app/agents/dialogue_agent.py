@@ -2,7 +2,7 @@ from app.models.session import TopicConfig
 
 
 class DialogueAgent:
-    """Deterministic dialogue controller for fixed IELTS Part 1 demo."""
+    """Deterministic dialogue controller for fixed IELTS Part 1 practice."""
 
     def __init__(self, topic: TopicConfig):
         self.topic = topic

@@ -57,6 +57,18 @@ export function floatToPcm16Base64(samples: Float32Array) {
   return bytesToBase64(new Uint8Array(buffer));
 }
 
+export function concatFloat32Arrays(chunks: Float32Array[], totalLength: number) {
+  const output = new Float32Array(totalLength);
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.length;
+  }
+
+  return output;
+}
+
 export function pcm16Base64ToFloat32(base64: string) {
   const bytes = base64ToBytes(base64);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

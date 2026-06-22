@@ -35,6 +35,7 @@ Create `backend/.env` with:
 DASHSCOPE_API_KEY=your_dashscope_key
 QWEN_OMNI_MODEL=qwen3.5-omni-flash-realtime
 QWEN_OMNI_VOICE=Tina
+AUDIO_FLOW_LOG_EVERY_N=10
 ```
 
 Backend:
@@ -71,3 +72,19 @@ cd frontend
 pnpm test:audio
 pnpm build
 ```
+
+## Audio flow debugging
+
+When diagnosing long-answer failures, watch the backend console while reproducing the issue. The backend logs audio counters without recording or printing audio payloads:
+
+- `audio_recording_started`
+- `audio_chunk_uploaded`
+- `audio_upload_failed`
+- `audio_submit_received`
+- `audio_commit_start`
+- `audio_transcription_completed`
+- `audio_transcription_failed`
+- `qwen_ws_send_closed`
+- `qwen_ws_recv_closed`
+
+`AUDIO_FLOW_LOG_EVERY_N` controls how often successful audio chunks are logged. Set it to `1` for every chunk while debugging.

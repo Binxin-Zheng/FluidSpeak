@@ -55,9 +55,12 @@ export function useSessionSocket(sessionId: string, onEvent: (event: ServerEvent
 
   const send = useCallback((event: ClientEvent) => {
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     ws.send(JSON.stringify(event));
+    return true;
   }, []);
 
-  return { connect, disconnect, send, connected, connectionStatus };
+  const getBufferedAmount = useCallback(() => wsRef.current?.bufferedAmount ?? 0, []);
+
+  return { connect, disconnect, send, connected, connectionStatus, getBufferedAmount };
 }

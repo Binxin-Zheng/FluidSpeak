@@ -16,7 +16,7 @@ type Props = {
 
 export default function PracticePage({ onExit }: Props) {
   const sessionId = useMemo(() => crypto.randomUUID(), []);
-  const sendRef = useRef<(event: ClientEvent) => void>(() => undefined);
+  const sendRef = useRef<(event: ClientEvent) => boolean>(() => false);
   const startedRef = useRef(false);
   const playbackRef = useRef<PcmAudioPlayer | null>(null);
   const currentUtteranceIdRef = useRef<string | null>(null);
@@ -30,9 +30,9 @@ export default function PracticePage({ onExit }: Props) {
   const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
   const [remainingSec, setRemainingSec] = useState(SESSION_TIME_LIMIT_SEC);
   const [cameraEnabled, setCameraEnabled] = useState(false);
-  const [transcriptOpen, setTranscriptOpen] = useState(true);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
 
-  const { connect, disconnect, send, connected } = useSessionSocket(sessionId, handleServerEvent);
+  const { connect, disconnect, send, connected, getBufferedAmount } = useSessionSocket(sessionId, handleServerEvent);
 
   sendRef.current = send;
 
@@ -79,14 +79,29 @@ export default function PracticePage({ onExit }: Props) {
       case "SESSION_END":
         setSummary(event.summary);
         setMicEnabled(false);
+        setRemainingSec(getRemainingSecondsFromSummary(event.summary));
         setSessionState("SESSION_END");
-        setStatusMessage("Session complete. Review your transcript and feedback.");
+        setStatusMessage(getSessionEndMessage(event.summary));
         break;
       case "ERROR":
         setStatusMessage(event.message);
         console.warn(event.message);
         break;
     }
+  }
+
+  function getRemainingSecondsFromSummary(summary: Record<string, unknown>) {
+    const durationSec = summary.durationSec;
+    if (typeof durationSec !== "number") return remainingSec;
+    return Math.max(0, SESSION_TIME_LIMIT_SEC - durationSec);
+  }
+
+  function getSessionEndMessage(summary: Record<string, unknown>) {
+    const reason = typeof summary.reason === "string" ? summary.reason : "";
+    if (reason && !["ending_played", "client_requested", "user_clicked_end"].includes(reason)) {
+      return `Session ended early: ${reason}.`;
+    }
+    return "Session complete. Review your transcript and feedback.";
   }
 
   useEffect(() => {
@@ -137,7 +152,7 @@ export default function PracticePage({ onExit }: Props) {
             <span />
             <span />
           </div>
-          <div className="brand">OneSpeak</div>
+          <div className="brand">AI For Say Something 「智」為學說</div>
         </div>
         <div className="practice-divider" aria-hidden="true" />
         <h1>IELTS Part 1</h1>
@@ -153,6 +168,7 @@ export default function PracticePage({ onExit }: Props) {
             <MicRecorder
               disabled={!canUseMic}
               cameraEnabled={cameraEnabled}
+              getSocketBufferedAmount={getBufferedAmount}
               onExit={handleExit}
               onRecordingStarted={() => send({ type: "USER_RECORDING_STARTED" })}
               onChunk={(chunk) => send(chunk)}

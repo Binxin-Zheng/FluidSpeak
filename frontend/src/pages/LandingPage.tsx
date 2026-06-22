@@ -22,20 +22,17 @@ const topicOptions = [
 export default function LandingPage({ onStart }: Props) {
   return (
     <main className="landing">
-      <nav className="topbar">
-        <div className="brand-lockup">
+      <header className="practice-header landing-header">
+        <div className="brand-lockup practice-brand-lockup">
           <div className="logo-mark" aria-hidden="true">
             <span />
             <span />
             <span />
             <span />
           </div>
-          <div>
-            <div className="brand">OneSpeak</div>
-            <div className="subtitle">The only one you need for speaking practice.</div>
-          </div>
+          <div className="brand">AI For Say Something 「智」為學說</div>
         </div>
-      </nav>
+      </header>
 
       <div className="landing-content">
         <section className="hero">

@@ -1,7 +1,5 @@
-import { Maximize2, SwitchCamera, Video, VideoOff } from "lucide-react";
+import { Video, VideoOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-
-type FacingMode = "user" | "environment";
 
 type Props = {
   onCameraUnavailable?: () => void;
@@ -11,7 +9,6 @@ export default function UserVideoPreview({ onCameraUnavailable }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [status, setStatus] = useState<"loading" | "live" | "blocked">("loading");
-  const [facingMode, setFacingMode] = useState<FacingMode>("user");
 
   function stopStream() {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -29,7 +26,7 @@ export default function UserVideoPreview({ onCameraUnavailable }: Props) {
           video: {
             width: { ideal: 480 },
             height: { ideal: 320 },
-            facingMode: { ideal: facingMode },
+            facingMode: { ideal: "user" },
           },
         });
         if (cancelled) {
@@ -53,11 +50,10 @@ export default function UserVideoPreview({ onCameraUnavailable }: Props) {
       cancelled = true;
       stopStream();
     };
-  }, [facingMode]);
+  }, []);
 
   return (
     <div className="user-video-card">
-      <div className="user-video-label">You</div>
       <video
         aria-label="Local camera preview"
         autoPlay
@@ -71,17 +67,6 @@ export default function UserVideoPreview({ onCameraUnavailable }: Props) {
           <span>{status === "loading" ? "Starting camera" : "Camera off"}</span>
         </div>
       )}
-      <button aria-label="Expand local camera preview" className="user-video-expand" type="button">
-        <Maximize2 size={16} />
-      </button>
-      <button
-        aria-label="Switch camera"
-        className="user-video-switch"
-        onClick={() => setFacingMode((mode) => (mode === "user" ? "environment" : "user"))}
-        type="button"
-      >
-        <SwitchCamera size={16} />
-      </button>
     </div>
   );
 }

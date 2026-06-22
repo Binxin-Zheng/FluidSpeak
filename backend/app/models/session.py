@@ -43,6 +43,7 @@ class SessionContext(BaseModel):
     state: SessionState = SessionState.INIT
     started_at: Optional[datetime] = None
     question_index: int = 0
+    answer_count: int = 0
     transcript: list[TranscriptItem] = Field(default_factory=list)
     metrics: dict[str, Any] = Field(default_factory=dict)
     end_requested: bool = False

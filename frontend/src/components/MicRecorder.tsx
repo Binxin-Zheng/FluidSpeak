@@ -1,16 +1,27 @@
-import { Check, LogOut, MessageSquareText, Pause, Video, VideoOff } from "lucide-react";
+import { Check, LogOut, MessageSquareText, Mic, MicOff, Video, VideoOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { downsampleTo16Khz, floatToPcm16Base64, PCM_MIME_TYPE } from "../audio/pcm";
+import {
+  concatFloat32Arrays,
+  downsampleTo16Khz,
+  floatToPcm16Base64,
+  INPUT_SAMPLE_RATE,
+  PCM_MIME_TYPE,
+} from "../audio/pcm";
 import { ClientEvent } from "../types/ws";
+
+const TARGET_AUDIO_CHUNK_MS = 250;
+const TARGET_AUDIO_CHUNK_SAMPLES = Math.floor((INPUT_SAMPLE_RATE * TARGET_AUDIO_CHUNK_MS) / 1000);
+const MAX_SOCKET_BUFFERED_BYTES = 1_000_000;
 
 type Props = {
   disabled: boolean;
   onRecordingStarted: () => void;
-  onChunk: (event: Extract<ClientEvent, { type: "USER_AUDIO_CHUNK" }>) => void;
-  onSubmit: () => void;
+  onChunk: (event: Extract<ClientEvent, { type: "USER_AUDIO_CHUNK" }>) => boolean;
+  onSubmit: () => boolean;
   onExit: () => void;
   onToggleCamera: () => void;
   onToggleTranscript: () => void;
+  getSocketBufferedAmount: () => number;
   cameraEnabled: boolean;
   transcriptOpen: boolean;
 };
@@ -30,6 +41,7 @@ export default function MicRecorder({
   onExit,
   onToggleCamera,
   onToggleTranscript,
+  getSocketBufferedAmount,
   cameraEnabled,
   transcriptOpen,
 }: Props) {
@@ -39,10 +51,32 @@ export default function MicRecorder({
   const pausedRef = useRef(false);
   const autoStartAttemptedRef = useRef(false);
   const chunkIdRef = useRef(0);
+  const pendingSampleChunksRef = useRef<Float32Array[]>([]);
+  const pendingSampleCountRef = useRef(0);
   const [recording, setRecording] = useState(false);
   const [paused, setPaused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const voiceActive = recording && !paused && !disabled && !submitting;
+  const turnTitle = disabled
+    ? "AI speaking"
+    : paused
+      ? "Paused"
+      : recording
+        ? "Your turn — speak now"
+        : "Your turn";
+  const turnDetail = disabled
+    ? "Listen to the examiner"
+    : paused
+      ? "Tap mic to resume"
+      : recording
+        ? "Recording is on"
+        : "Microphone ready";
+  const voiceButtonLabel = disabled
+    ? "Microphone locked while AI is speaking"
+    : paused
+      ? "Resume recording"
+      : "Pause recording";
 
   function cleanupStream() {
     const graph = graphRef.current;
@@ -56,6 +90,7 @@ export default function MicRecorder({
     }
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    resetPendingAudio();
   }
 
   function stopRecordingState() {
@@ -72,6 +107,7 @@ export default function MicRecorder({
     try {
       setErrorMessage("");
       chunkIdRef.current = 0;
+      resetPendingAudio();
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -96,12 +132,7 @@ export default function MicRecorder({
         const input = event.inputBuffer.getChannelData(0);
         const pcm16 = downsampleTo16Khz(input, context.sampleRate);
         if (pcm16.length === 0) return;
-        onChunk({
-          type: "USER_AUDIO_CHUNK",
-          chunkId: chunkIdRef.current++,
-          mimeType: PCM_MIME_TYPE,
-          dataBase64: floatToPcm16Base64(pcm16),
-        });
+        queueSamples(pcm16);
       };
 
       streamRef.current = stream;
@@ -127,14 +158,66 @@ export default function MicRecorder({
   function submitAnswer() {
     if (!recording || submitting) return;
     setSubmitting(true);
+    const flushed = flushPendingAudio({ ignoreBackpressure: true });
     cleanupStream();
     stopRecordingState();
-    onSubmit();
+    if (flushed) {
+      onSubmit();
+    }
+  }
+
+  function resetPendingAudio() {
+    pendingSampleChunksRef.current = [];
+    pendingSampleCountRef.current = 0;
+  }
+
+  function queueSamples(samples: Float32Array) {
+    pendingSampleChunksRef.current.push(samples);
+    pendingSampleCountRef.current += samples.length;
+
+    if (pendingSampleCountRef.current >= TARGET_AUDIO_CHUNK_SAMPLES) {
+      flushPendingAudio();
+    }
+  }
+
+  function flushPendingAudio(options: { ignoreBackpressure?: boolean } = {}) {
+    const totalLength = pendingSampleCountRef.current;
+    if (totalLength === 0) return true;
+
+    if (!options.ignoreBackpressure && getSocketBufferedAmount() > MAX_SOCKET_BUFFERED_BYTES) {
+      pausedRef.current = true;
+      setPaused(true);
+      setErrorMessage("Connection is catching up. Recording paused; resume in a moment.");
+      return false;
+    }
+
+    const samples = concatFloat32Arrays(pendingSampleChunksRef.current, totalLength);
+    const sent = onChunk({
+      type: "USER_AUDIO_CHUNK",
+      chunkId: chunkIdRef.current++,
+      mimeType: PCM_MIME_TYPE,
+      dataBase64: floatToPcm16Base64(samples),
+    });
+
+    if (sent) {
+      resetPendingAudio();
+    } else {
+      chunkIdRef.current -= 1;
+      pausedRef.current = true;
+      setPaused(true);
+      setErrorMessage("Connection lost. Recording paused.");
+    }
+
+    return sent;
   }
 
   useEffect(() => {
     if (disabled) {
       autoStartAttemptedRef.current = false;
+      if (recordingRef.current) {
+        cleanupStream();
+        stopRecordingState();
+      }
       return;
     }
     if (autoStartAttemptedRef.current || recordingRef.current || submitting) return;
@@ -163,22 +246,30 @@ export default function MicRecorder({
       </p>
       {errorMessage && <p className="error-text">{errorMessage}</p>}
       <div className="controls">
-        <button className="control-primary" disabled={disabled || !recording || submitting} onClick={togglePause}>
-          <Pause size={18} />
-          {paused ? "Resume" : "Pause"}
-        </button>
+        <div className={`control-turn ${voiceActive ? "active" : "inactive"}`}>
+          <button
+            aria-label={voiceButtonLabel}
+            aria-pressed={voiceActive}
+            className="voice-toggle"
+            disabled={disabled || !recording || submitting}
+            onClick={togglePause}
+            type="button"
+          >
+            {voiceActive ? <Mic size={32} /> : <MicOff size={30} />}
+          </button>
+          <div className="turn-copy">
+            <strong>{turnTitle}</strong>
+            <span><i aria-hidden="true" />{turnDetail}</span>
+          </div>
+          <div className={`voice-wave ${voiceActive ? "active" : "inactive"}`} aria-hidden="true">
+            {Array.from({ length: 15 }, (_, index) => (
+              <span key={index} />
+            ))}
+          </div>
+        </div>
         <button className="control-submit" disabled={disabled || !recording || submitting} onClick={submitAnswer}>
           <Check size={19} />
           {submitting ? "Submitting" : "Submit"}
-        </button>
-        <button
-          aria-label={cameraEnabled ? "Turn camera off" : "Turn camera on"}
-          aria-pressed={cameraEnabled}
-          className="control-camera"
-          onClick={onToggleCamera}
-          type="button"
-        >
-          {cameraEnabled ? <Video size={20} /> : <VideoOff size={20} />}
         </button>
         <button
           aria-controls="practice-transcript"
@@ -189,6 +280,16 @@ export default function MicRecorder({
         >
           <MessageSquareText size={18} />
           Transcript
+        </button>
+        <button
+          aria-label={cameraEnabled ? "Turn camera off" : "Turn camera on"}
+          aria-pressed={cameraEnabled}
+          className="control-camera"
+          onClick={onToggleCamera}
+          type="button"
+        >
+          {cameraEnabled ? <Video size={20} /> : <VideoOff size={20} />}
+          Camera
         </button>
         <button className="control-exit" onClick={onExit} type="button">
           <LogOut size={18} />
