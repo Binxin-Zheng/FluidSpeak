@@ -5,12 +5,9 @@ type Props = {
   children?: ReactNode;
 };
 
-const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL ?? "ws://127.0.0.1:8000";
-
 function resolveAssetBaseUrl() {
   const configuredAssetBaseUrl = import.meta.env.VITE_ASSET_BASE_URL;
-  const baseUrl = configuredAssetBaseUrl || WS_BASE_URL.replace(/^ws/i, "http");
-  return baseUrl.replace(/\/$/, "");
+  return configuredAssetBaseUrl ? configuredAssetBaseUrl.replace(/\/$/, "") : "";
 }
 
 export default function AvatarPanel({ state, children }: Props) {

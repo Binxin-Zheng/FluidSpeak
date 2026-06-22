@@ -19,17 +19,14 @@ const topicOptions = [
   { label: "Technology", placeholder: true },
 ];
 
+const BRAND_LOGO_SRC = "/brand/studyhub-logo.png";
+
 export default function LandingPage({ onStart }: Props) {
   return (
     <main className="landing">
       <header className="practice-header landing-header">
         <div className="brand-lockup practice-brand-lockup">
-          <div className="logo-mark" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-            <span />
-          </div>
+          <img className="brand-logo" src={BRAND_LOGO_SRC} alt="" aria-hidden="true" />
           <div className="brand">AI For Say Something 「智」為學說</div>
         </div>
       </header>

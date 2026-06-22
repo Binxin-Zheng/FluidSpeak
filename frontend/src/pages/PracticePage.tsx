@@ -14,6 +14,8 @@ type Props = {
   onExit: () => void;
 };
 
+const BRAND_LOGO_SRC = "/brand/studyhub-logo.png";
+
 export default function PracticePage({ onExit }: Props) {
   const sessionId = useMemo(() => crypto.randomUUID(), []);
   const sendRef = useRef<(event: ClientEvent) => boolean>(() => false);
@@ -146,12 +148,7 @@ export default function PracticePage({ onExit }: Props) {
     <main className="practice">
       <header className="practice-header">
         <div className="brand-lockup practice-brand-lockup">
-          <div className="logo-mark" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-            <span />
-          </div>
+          <img className="brand-logo" src={BRAND_LOGO_SRC} alt="" aria-hidden="true" />
           <div className="brand">AI For Say Something 「智」為學說</div>
         </div>
         <div className="practice-divider" aria-hidden="true" />

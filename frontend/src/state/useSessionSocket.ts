@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ClientEvent, ServerEvent } from "../types/ws";
 
-const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL ?? "ws://127.0.0.1:8000";
+function resolveWsBaseUrl() {
+  const configuredWsBaseUrl = import.meta.env.VITE_WS_BASE_URL;
+  if (configuredWsBaseUrl) return configuredWsBaseUrl.replace(/\/$/, "");
+
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}`;
+}
 
 export function useSessionSocket(sessionId: string, onEvent: (event: ServerEvent) => void) {
   const wsRef = useRef<WebSocket | null>(null);
@@ -16,7 +22,7 @@ export function useSessionSocket(sessionId: string, onEvent: (event: ServerEvent
   const connect = useCallback(() => {
     if (wsRef.current) return;
     setConnectionStatus("connecting");
-    const ws = new WebSocket(`${WS_BASE_URL}/ws/session/${sessionId}`);
+    const ws = new WebSocket(`${resolveWsBaseUrl()}/ws/session/${sessionId}`);
     ws.onopen = () => {
       if (wsRef.current !== ws) return;
       setConnected(true);

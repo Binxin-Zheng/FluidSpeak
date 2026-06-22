@@ -38,7 +38,30 @@ QWEN_OMNI_VOICE=Tina
 AUDIO_FLOW_LOG_EVERY_N=10
 ```
 
-Backend:
+Single-port public startup:
+
+```bash
+cd frontend
+corepack enable
+pnpm install
+pnpm build
+
+cd ../backend
+uv sync
+uv run python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Expose the single local port with Cloudflare Tunnel:
+
+```bash
+cloudflared tunnel --url http://localhost:8000
+```
+
+FastAPI serves the Vite build from `frontend/dist`, keeps the app WebSocket at
+`/ws/session/{session_id}`, and keeps avatar videos at `/assets/idle.mp4` and
+`/assets/speaking.mp4`.
+
+Split-port development is still supported:
 
 ```bash
 cd backend
@@ -46,14 +69,17 @@ uv sync
 uv run python -m uvicorn app.main:app --port 8000
 ```
 
-Frontend:
-
 ```bash
 cd frontend
 corepack enable
 pnpm install
 pnpm dev
 ```
+
+For split-port development only, set `VITE_WS_BASE_URL` and
+`VITE_ASSET_BASE_URL` if the frontend cannot infer the backend URL. The
+single-port build defaults to the current page origin and does not need those
+variables.
 
 ## Verification
 

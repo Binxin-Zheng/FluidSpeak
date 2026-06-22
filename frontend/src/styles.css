@@ -82,6 +82,15 @@ button:disabled {
   gap: 16px;
 }
 
+.brand-logo {
+  display: block;
+  width: 56px;
+  height: 56px;
+  flex: none;
+  object-fit: contain;
+  filter: drop-shadow(0 16px 32px rgba(0, 0, 0, 0.28));
+}
+
 .logo-mark {
   display: grid;
   grid-template-columns: repeat(4, 4px);
@@ -957,6 +966,12 @@ button:disabled {
   gap: 16px;
 }
 
+.practice .brand-logo,
+.landing-header .brand-logo {
+  width: 64px;
+  height: 64px;
+}
+
 .practice .logo-mark {
   display: flex;
   align-items: center;
@@ -1504,6 +1519,12 @@ button:disabled {
   .practice-header {
     grid-template-columns: 1fr auto;
     gap: 16px;
+  }
+
+  .practice .brand-logo,
+  .landing-header .brand-logo {
+    width: 52px;
+    height: 52px;
   }
 
   .practice-divider,
