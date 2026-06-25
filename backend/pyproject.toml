@@ -9,6 +9,8 @@ dependencies = [
     "pydantic==2.10.3",
     "python-dotenv==1.0.1",
     "uvicorn[standard]==0.32.1",
+    "livekit>=0.17",
+    "livekit-api>=0.7",
 ]
 
 [tool.uv]

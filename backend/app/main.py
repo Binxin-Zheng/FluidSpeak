@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 
 from app.ws.session_ws import router as ws_router
+from app.routers.liveavatar_test import router as liveavatar_router
 
 load_dotenv()
 
@@ -23,6 +24,7 @@ app.add_middleware(
 
 app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
 app.include_router(ws_router)
+app.include_router(liveavatar_router, prefix="/api/liveavatar-test", tags=["liveavatar-test"])
 
 
 @app.get("/health")

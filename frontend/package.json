@@ -14,7 +14,9 @@
     "test:audio": "node --test tests/audio.test.cjs"
   },
   "dependencies": {
+    "@heygen/liveavatar-web-sdk": "latest",
     "@vitejs/plugin-react": "latest",
+    "livekit-client": "latest",
     "lucide-react": "latest",
     "react": "latest",
     "react-dom": "latest",
