@@ -1,6 +1,7 @@
 import logging
 import os
-from collections.abc import AsyncIterator, Callable, Awaitable
+import time
+from collections.abc import Callable, Awaitable
 
 from app.services.qwen_realtime_client import create_qwen_realtime_client
 
@@ -34,3 +35,23 @@ async def generate_tts_chunks(
             await client.close()
         except Exception:
             logger.warning("qwen.tts_close_failed", exc_info=True)
+
+
+async def generate_tts_audio_bytes() -> tuple[bytes, int]:
+    """Run Qwen TTS and return (raw_pcm_bytes, first_chunk_at_ms).
+
+    Collects all base64 chunks, decodes, and concatenates into a single PCM16 buffer.
+    Returns the PCM bytes and the timestamp of the first chunk for latency tracking.
+    """
+    import base64
+    chunks: list[bytes] = []
+    first_chunk_at_ms: int = 0
+
+    async def on_chunk(b64: str) -> None:
+        nonlocal first_chunk_at_ms
+        if not first_chunk_at_ms:
+            first_chunk_at_ms = int(time.time() * 1000)
+        chunks.append(base64.b64decode(b64))
+
+    await generate_tts_chunks(on_chunk=on_chunk)
+    return b"".join(chunks), first_chunk_at_ms

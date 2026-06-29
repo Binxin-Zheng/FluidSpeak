@@ -21,4 +21,5 @@ export interface MetricsData {
   first_audio_sent_to_avatar_at_ms: number | null;
   avatar_stream_connected_at_ms: number | null;
   estimated_audio_to_video_delay_ms: number | null;
+  pipeline_completed: boolean;
 }

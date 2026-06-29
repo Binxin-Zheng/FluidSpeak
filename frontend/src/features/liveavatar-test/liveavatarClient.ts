@@ -57,6 +57,16 @@ export function attachToElement(element: HTMLVideoElement): void {
   _session?.attach(element);
 }
 
+export function sendAudioToAvatar(pcmBinaryString: string): void {
+  if (!_session) {
+    console.warn("sendAudioToAvatar: no active session");
+    return;
+  }
+  // pcmBinaryString must be a binary string (atob(base64)), not raw base64.
+  // The SDK splits it into 20ms chunks and sends each via WebSocket to HeyGen.
+  _session.repeatAudio(pcmBinaryString);
+}
+
 export async function stopSession(): Promise<void> {
   if (_session) {
     try {

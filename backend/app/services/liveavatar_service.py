@@ -1,3 +1,5 @@
+import base64
+import json
 import logging
 import os
 import time
@@ -12,6 +14,19 @@ logger = logging.getLogger(__name__)
 HEYGEN_SESSION_URL = "https://api.liveavatar.com/v1/sessions/token"
 
 
+def _room_name_from_jwt(token: str) -> str | None:
+    """Extract LiveKit room name from the video.room claim in a JWT payload."""
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        padding = 4 - len(parts[1]) % 4
+        payload = json.loads(base64.b64decode(parts[1] + "=" * padding))
+        return payload.get("video", {}).get("room")
+    except Exception:
+        return None
+
+
 @dataclass
 class SessionMetrics:
     session_id: str
@@ -24,6 +39,7 @@ class SessionMetrics:
     first_qwen_audio_at_ms: int | None = None
     first_audio_sent_to_avatar_at_ms: int | None = None
     avatar_stream_connected_at_ms: int | None = None
+    pipeline_completed: bool = False
     extra: dict = field(default_factory=dict)
 
 
@@ -54,10 +70,21 @@ async def create_session(avatar_id: str) -> SessionResponse:
     # HeyGen may nest the payload under a "data" key
     payload_data = data.get("data", data)
 
+    logger.info("liveavatar.session_raw_response fields=%s", list(payload_data.keys()))
+    logger.debug("liveavatar.session_raw_response data=%s", payload_data)
+
     session_token = payload_data.get("session_token") or payload_data.get("token", "")
     heygen_session_id = payload_data.get("session_id", "")
     livekit_url = payload_data.get("livekit_url") or payload_data.get("realtime_endpoint")
-    room_name = payload_data.get("room_name") or payload_data.get("room")
+    room_name = (
+        payload_data.get("room_name")
+        or payload_data.get("room")
+        or _room_name_from_jwt(session_token)  # LiveKit JWT encodes room in video.room claim
+    )
+    logger.info(
+        "liveavatar.session_parsed session_id=%s livekit_url=%s room_name=%s",
+        heygen_session_id, livekit_url, room_name,
+    )
 
     created_at_ms = int(time.time() * 1000)
     metrics = SessionMetrics(
@@ -87,7 +114,7 @@ async def create_session(avatar_id: str) -> SessionResponse:
     )
 
 
-def update_metrics(session_id: str, **kwargs: int | None) -> None:
+def update_metrics(session_id: str, **kwargs) -> None:
     metrics = _sessions.get(session_id)
     if metrics is None:
         return
@@ -114,6 +141,7 @@ def get_metrics(session_id: str) -> MetricsResponse:
         first_audio_sent_to_avatar_at_ms=metrics.first_audio_sent_to_avatar_at_ms,
         avatar_stream_connected_at_ms=metrics.avatar_stream_connected_at_ms,
         estimated_audio_to_video_delay_ms=delay,
+        pipeline_completed=metrics.pipeline_completed,
     )
 
 

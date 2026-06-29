@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import AvatarVideo from "./AvatarVideo";
 import LatencyPanel from "./LatencyPanel";
-import { initSession, stopSession } from "./liveavatarClient";
+import { initSession, sendAudioToAvatar, stopSession } from "./liveavatarClient";
 import type { MetricsData, SessionData, UIState } from "./types";
 
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
@@ -31,7 +31,7 @@ export default function LiveAvatarTestPage({ onExit }: { onExit: () => void }) {
         if (!res.ok) return;
         const data: MetricsData = await res.json();
         setMetrics(data);
-        if (data.estimated_audio_to_video_delay_ms != null) {
+        if (data.pipeline_completed) {
           stopPolling();
           setUiState("completed");
         }
@@ -73,9 +73,16 @@ export default function LiveAvatarTestPage({ onExit }: { onExit: () => void }) {
     try {
       await initSession(session.session_token, {
         onStreamReady: () => {
+          const connectedAt = Date.now();
           setStreamReady(true);
-          setAvatarConnectedAt(Date.now());
+          setAvatarConnectedAt(connectedAt);
           setUiState("avatar_connected");
+          // Report to backend so latency calculation works
+          fetch(`${API}/api/liveavatar-test/metrics/${session.session_id}/avatar-connected`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ avatar_stream_connected_at_ms: connectedAt }),
+          }).catch(() => {});
         },
         onAvatarStartTalking: () => setUiState("avatar_speaking"),
         onAvatarStopTalking: () => setUiState("completed"),
@@ -99,17 +106,26 @@ export default function LiveAvatarTestPage({ onExit }: { onExit: () => void }) {
     setUiState("requesting_qwen_tts");
     setError(null);
     try {
+      // Qwen TTS runs synchronously on the backend (~10s). Fetch with no timeout.
       const res = await fetch(`${API}/api/liveavatar-test/speak`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: session.session_id }),
+        signal: AbortSignal.timeout(60_000),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail ?? `HTTP ${res.status}`);
       }
+      const data = await res.json();
       setUiState("streaming_audio_to_avatar");
+
+      // Poll for latency metrics update (backend already set pipeline_completed=true)
       startPolling(session.session_id);
+
+      // Convert base64 PCM16 → binary string → send to HeyGen via SDK WebSocket
+      const binaryStr = atob(data.audio_b64);
+      sendAudioToAvatar(binaryStr);
     } catch (err) {
       setError(String(err));
       setUiState("error");
