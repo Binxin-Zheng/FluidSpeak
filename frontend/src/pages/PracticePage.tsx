@@ -9,6 +9,7 @@ import { PcmAudioPlayer } from "../audio/PcmAudioPlayer";
 import { useSessionSocket } from "../state/useSessionSocket";
 import { ClientEvent, ServerEvent } from "../types/ws";
 import { DEFAULT_TOPIC_ID, SESSION_TIME_LIMIT_SEC } from "../../../shared/constants";
+import { useAvatarState } from "../features/avatar/useAvatarState";
 
 type Props = {
   onExit: () => void;
@@ -31,6 +32,7 @@ export default function PracticePage({ onExit }: Props) {
   const [remainingSec, setRemainingSec] = useState(SESSION_TIME_LIMIT_SEC);
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const [analyserNode, setAnalyserNode] = useState<AnalyserNode | null>(null);
 
   const { connect, disconnect, send, connected, getBufferedAmount } = useSessionSocket(sessionId, handleServerEvent);
 
@@ -39,6 +41,7 @@ export default function PracticePage({ onExit }: Props) {
   function getPlayback() {
     if (!playbackRef.current) {
       playbackRef.current = new PcmAudioPlayer();
+      playbackRef.current.setContextReadyCallback(setAnalyserNode);
     }
     return playbackRef.current;
   }
@@ -139,7 +142,7 @@ export default function PracticePage({ onExit }: Props) {
     onExit();
   }
 
-  const avatarState = sessionState === "AI_SPEAKING" ? "speaking" : "idle";
+  const avatarState = useAvatarState(sessionState, metrics);
   const canUseMic = micEnabled && !summary;
 
   return (
@@ -161,7 +164,7 @@ export default function PracticePage({ onExit }: Props) {
 
       <section className={`practice-shell ${transcriptOpen ? "" : "transcript-hidden"}`}>
         <section className="practice-top-grid">
-          <AvatarPanel state={avatarState}>
+          <AvatarPanel avatarState={avatarState} analyserNode={analyserNode}>
             {cameraEnabled && (
               <UserVideoPreview onCameraUnavailable={() => setCameraEnabled(false)} />
             )}

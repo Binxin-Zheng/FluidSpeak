@@ -8,6 +8,8 @@ function getAudioContextConstructor(): AudioContextConstructor | undefined {
 
 export class PcmAudioPlayer {
   private context: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private onContextReadyCb: ((node: AnalyserNode) => void) | null = null;
   private activeSources = new Set<AudioBufferSourceNode>();
   private nextStartTime = 0;
   private streamDone = false;
@@ -15,6 +17,16 @@ export class PcmAudioPlayer {
   private completionTimer: number | null = null;
   private onDone: (() => void) | null = null;
   private chain: Promise<void> = Promise.resolve();
+
+  get analyserNode(): AnalyserNode | null {
+    return this.analyser;
+  }
+
+  /** Called once when the AudioContext and AnalyserNode are first created. */
+  setContextReadyCallback(cb: (node: AnalyserNode) => void) {
+    this.onContextReadyCb = cb;
+    if (this.analyser) cb(this.analyser);
+  }
 
   reset() {
     this.doneNotified = true;
@@ -70,7 +82,7 @@ export class PcmAudioPlayer {
 
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(context.destination);
+    source.connect(this.analyser ?? context.destination);
 
     const startAt = Math.max(context.currentTime + 0.02, this.nextStartTime);
     this.nextStartTime = startAt + buffer.duration;
@@ -91,6 +103,12 @@ export class PcmAudioPlayer {
     }
     this.context = new AudioContextCtor();
     this.nextStartTime = this.context.currentTime;
+
+    this.analyser = this.context.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.analyser.connect(this.context.destination);
+    this.onContextReadyCb?.(this.analyser);
+
     return this.context;
   }
 
